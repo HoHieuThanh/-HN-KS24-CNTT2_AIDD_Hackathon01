@@ -75,11 +75,54 @@ Trả về 2 đơn: #6 (Sony FE 85mm, LENS, PICKED_UP) và #7 (Sigma 35mm Art, L
 Ghi các ca: thêm 1–3 ngày, thêm từ 4 ngày, trùng đơn khác của cùng thiết bị, gia hạn lần 3, ngày mới sai, đơn quá hạn, xem lịch sử.
 
 ```shell
-(Lệnh hoặc thao tác đã chạy)
+# Nạp lại dữ liệu mẫu, khởi động Backend (Hibernate tự tạo bảng rental_extensions)
+Get-Content database/init.sql | mysql -u root -p
+.\gradlew.bat bootRun
+
+# Các lệnh kiểm chứng API (PowerShell)
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/1/extend" -H "Content-Type: application/json" -d '{\"newEndDate\":\"2026-12-25\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/1/extend" -H "Content-Type: application/json" -d '{\"newEndDate\":\"2026-12-30\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" "http://localhost:8080/api/rentals/1"
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/9/extend" -H "Content-Type: application/json" -d '{\"newEndDate\":\"2026-12-30\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/7/extend" -H "Content-Type: application/json" -d '{\"newEndDate\":\"2026-12-24\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/6/extend" -H "Content-Type: application/json" -d '{\"newEndDate\":\"2026-12-24\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/10/extend" -H "Content-Type: application/json" -d '{\"newEndDate\":\"2026-12-22\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/3/extend" -H "Content-Type: application/json" -d '{\"newEndDate\":\"2026-13-01\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/3/extend" -H "Content-Type: application/json" -d '{\"newEndDate\":\"2026-12-22\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/3/extend" -H "Content-Type: application/json" -d '{\"newEndDate\":\"2026-12-30\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/13/extend" -H "Content-Type: application/json" -d '{\"newEndDate\":\"2026-12-25\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/999/extend" -H "Content-Type: application/json" -d '{\"newEndDate\":\"2026-12-25\"}'
 ```
 
 ```text
-(Kết quả)
+1) Thêm 1–3 ngày: đơn #1 (Canon EOS R6, giá 300.000/ngày, endDate=2026-12-23) gia hạn lên 2026-12-25 (+2 ngày) -> HTTP:200
+fee=600000, extensionCount=1, extensionFee=600000, history có 1 bản ghi.
+
+2) Thêm từ 4 ngày: tiếp tục gia hạn đơn #1 từ 2026-12-25 lên 2026-12-30 (+5 ngày) -> HTTP:200
+fee=1380000 (3*300.000 + 2*240.000), extensionCount=2, extensionFee=1980000, history có 2 bản ghi.
+
+3) Xem lịch sử đơn #1 (GET /api/rentals/1) -> HTTP:200
+Trả về rental #1 cùng 2 bản ghi trong rental_extensions: (2026-12-23 -> 2026-12-25, +2 ngày, 600000) và (2026-12-25 -> 2026-12-30, +5 ngày, 1380000), createdAt="2026-12-21".
+
+4) Gia hạn lần 3 (đơn #9 đã extensionCount=2, và đơn #1 sau 2 lần) -> HTTP:409
+{"error":"Maximum extension limit (2) reached"}
+
+5) Trùng đơn khác bắt đầu đúng ngày trả mới: đơn #7 (Sigma 35mm Art, endDate=2026-12-23) gia hạn lên 2026-12-24 (đơn #8 bắt đầu 2026-12-24) -> HTTP:409
+{"error":"Device is already rented in the extended period"}
+
+6) Đơn đã huỷ không chặn gia hạn: đơn #6 (Sony FE 85mm, endDate=2026-12-22) gia hạn lên 2026-12-24 (trùng đơn #12 CANCELLED) -> HTTP:200
+fee=240000, extensionCount=1, extensionFee=240000.
+
+7) Đơn quá hạn: đơn #10 (endDate=2026-12-19 < TODAY=2026-12-21) -> HTTP:409
+{"error":"Overdue rental cannot be extended"}
+
+8) Ngày mới sai (2026-13-01), không sau ngày cũ (2026-12-22), thêm > 7 ngày (2026-12-30) trên đơn #3 -> đều trả HTTP:400
+- 2026-13-01: {"error":"newEndDate is not a valid calendar date"}
+- 2026-12-22: {"error":"newEndDate must be after the current endDate"}
+- 2026-12-30: {"error":"One extension adds at most 7 days"}
+
+9) Đơn #13 (RETURNED) -> HTTP:409 {"error":"Only RESERVED or PICKED_UP rentals can be extended"}
+10) Đơn #999 (không tồn tại) -> HTTP:404 {"error":"Rental not found"}
 ```
 
 ---

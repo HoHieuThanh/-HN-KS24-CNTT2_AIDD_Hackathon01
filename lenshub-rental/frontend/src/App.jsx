@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createRental, fetchDevices, fetchHealth, fetchRentals, pickUpRental } from "./api/rentalsApi";
+import { createRental, extendRental, fetchDevices, fetchHealth, fetchRentalDetail, fetchRentals, pickUpRental } from "./api/rentalsApi";
 
 const INITIAL_FORM = {
   deviceId: "1",
@@ -24,6 +24,9 @@ export default function App() {
   const [form, setForm] = useState(INITIAL_FORM);
   const [filters, setFilters] = useState({ status: "", category: "", date: "" });
   const [banner, setBanner] = useState(null);
+  const [extendTarget, setExtendTarget] = useState(null);
+  const [newEndDate, setNewEndDate] = useState("");
+  const [historyData, setHistoryData] = useState(null);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -65,6 +68,37 @@ export default function App() {
       await pickUpRental(id);
       setBanner({ type: "ok", text: `Đã nhận máy cho đơn #${id}` });
       await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  function openExtendForm(rental) {
+    setExtendTarget(rental);
+    setNewEndDate(rental.endDate);
+  }
+
+  async function handleExtendSubmit(event) {
+    event.preventDefault();
+    if (!extendTarget) return;
+    try {
+      const data = await extendRental(extendTarget.id, newEndDate);
+      setBanner({
+        type: "ok",
+        text: `Đã gia hạn đơn #${extendTarget.id} đến ${data.rental.endDate} (phí lần này: ${money(data.fee)})`,
+      });
+      setHistoryData({ rental: data.rental, history: data.history });
+      setExtendTarget(null);
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleShowHistory(id) {
+    try {
+      const data = await fetchRentalDetail(id);
+      setHistoryData(data);
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
@@ -123,7 +157,7 @@ export default function App() {
         <table>
           <thead>
             <tr>
-              <th>ID</th><th>Thiết bị</th><th>Khách</th><th>Thời gian</th><th>Tiền thuê</th><th>Cọc</th><th>Trạng thái</th><th>Thao tác</th>
+              <th>ID</th><th>Thiết bị</th><th>Khách</th><th>Thời gian</th><th>Tiền thuê</th><th>Cọc</th><th>Gia hạn</th><th>Trạng thái</th><th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -135,19 +169,79 @@ export default function App() {
                 <td>{rental.startDate} → {rental.endDate}</td>
                 <td>{money(rental.rentalFee + rental.extensionFee)}</td>
                 <td>{money(rental.deposit)}</td>
+                <td>{rental.extensionCount}/2 ({money(rental.extensionFee)})</td>
                 <td>{STATUS_LABELS[rental.status] || rental.status}</td>
-                <td>
+                <td className="actions-cell">
                   {rental.status === "RESERVED" && (
                     <button type="button" onClick={() => handlePickUp(rental.id)}>
                       Nhận máy
                     </button>
                   )}
+                  {(rental.status === "RESERVED" || rental.status === "PICKED_UP") && (
+                    <button type="button" className="secondary" onClick={() => openExtendForm(rental)}>
+                      Gia hạn
+                    </button>
+                  )}
+                  <button type="button" className="secondary" onClick={() => handleShowHistory(rental.id)}>
+                    Lịch sử
+                  </button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      {extendTarget && (
+        <div className="card">
+          <h3>Gia hạn đơn #{extendTarget.id} ({extendTarget.device?.name})</h3>
+          <p className="meta">Ngày kết thúc hiện tại: {extendTarget.endDate} · Đã gia hạn: {extendTarget.extensionCount}/2 lần</p>
+          <form className="filter-row" onSubmit={handleExtendSubmit}>
+            <label>
+              Ngày trả mới <input type="date" value={newEndDate} onChange={(e) => setNewEndDate(e.target.value)} />
+            </label>
+            <button type="submit">Xác nhận gia hạn</button>
+            <button type="button" className="secondary" onClick={() => setExtendTarget(null)}>Đóng</button>
+          </form>
+        </div>
+      )}
+
+      {historyData && (
+        <div className="card">
+          <div className="filter-row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+            <h3 style={{ margin: 0 }}>
+              Lịch sử gia hạn đơn #{historyData.rental.id} ({historyData.rental.device?.name})
+            </h3>
+            <button type="button" className="secondary" onClick={() => setHistoryData(null)}>Đóng</button>
+          </div>
+          <p className="meta">
+            Tổng số lần gia hạn: {historyData.rental.extensionCount} · Tổng phí gia hạn: {money(historyData.rental.extensionFee)}
+          </p>
+          {historyData.history.length === 0 ? (
+            <p>Chưa có bản ghi gia hạn nào trong lịch sử.</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Lần</th><th>Ngày cũ</th><th>Ngày mới</th><th>Số ngày thêm</th><th>Phí gia hạn</th><th>Ngày thực hiện</th>
+                </tr>
+              </thead>
+              <tbody>
+                {historyData.history.map((item, idx) => (
+                  <tr key={item.id}>
+                    <td>#{idx + 1}</td>
+                    <td>{item.oldEndDate}</td>
+                    <td>{item.newEndDate}</td>
+                    <td>{item.addedDays} ngày</td>
+                    <td>{money(item.fee)}</td>
+                    <td>{item.createdAt}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
     </div>
   );
 }
