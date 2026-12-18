@@ -5,7 +5,7 @@
 - **Lớp: CNTT2**
 - **Link repository GitHub: https://github.com/HoHieuThanh/-HN-KS24-CNTT2_AIDD_Hackathon01**
 - **Hệ điều hành: Windows** (Windows / macOS)
-- **Phiên bản Java, Node.js:**
+- **Phiên bản Java, Node.js:** Java 17 (`Microsoft JDK 17.0.20.1+1-LTS`), Node.js `v24.18.0` (npm `11.16.0`)
 
 ---
 
@@ -195,9 +195,9 @@ rentalFee=600000 (giữ nguyên, không hoàn tiền ngày chưa dùng), lateFee
 
 | STT | Đoạn mã lỗi | Hậu quả khi chạy thật (ví dụ bằng dữ liệu mẫu) | Cách sửa đúng |
 |---|---|---|---|
-| 1 | | | |
-| 2 | | | |
-| 3 | | | |
+| 1 | `RentalService.java` (dòng 294 trong diff): `if (rental.getExtensionCount() > MAX_EXTENSION_COUNT)` | Dùng `>` thay vì `>=` khi `MAX_EXTENSION_COUNT = 2` khiến đơn đã gia hạn đủ 2 lần vẫn qua được bước kiểm tra. Ví dụ: đơn `#9` (`Dang Quang Vinh`, `endDate = 2026-12-29`) trong `init.sql` đã có `extension_count = 2`; khi gọi gia hạn lên `2026-12-30`, `2 > 2` cho `false` nên hệ thống **cho gia hạn lần thứ 3** (`extension_count` thành `3`) thay vì chặn với HTTP `409`. | Sửa thành `if (rental.getExtensionCount() >= MAX_EXTENSION_COUNT)` để chặn ngay khi số lần gia hạn đã đạt `2`. |
+| 2 | `RentalService.java` (dòng 299 trong diff): `.anyMatch(other -> other.getStartDate().isBefore(newEndDate) && other.getEndDate().isAfter(oldEndDate))` | Kiểm tra `other.getStartDate().isBefore(newEndDate)` (`startDate < newEndDate`) bỏ sót trường hợp đơn khác bắt đầu **đúng ngày trả mới** (`startDate == newEndDate`). Ví dụ: đơn `#7` (`Hoang Duc Anh`, thiết bị `#6 Sigma 35mm Art`, `endDate = 2026-12-23`, `PICKED_UP`) gia hạn lên `newEndDate = 2026-12-24`; đơn `#8` (`Bui Thanh Mai`, cùng thiết bị `#6`, `RESERVED`) có `startDate = 2026-12-24`. Vì `2026-12-24.isBefore(2026-12-24)` là `false`, hệ thống cho phép gia hạn thay vì báo trùng lịch `409`, dẫn đến 2 đơn cùng giữ máy vào ngày `2026-12-24`. | Đổi điều kiện đầu thành `!other.getStartDate().isAfter(newEndDate)` (`startDate <= newEndDate`), hoặc tái sử dụng helper `periodsOverlap(oldEndDate.plusDays(1), newEndDate, other.getStartDate(), other.getEndDate())`. |
+| 3 | `RentalService.java` (dòng 305–307 trong diff): `int fee = addedDays <= FULL_PRICE_ADDED_DAYS ? dailyRate * addedDays : (int) Math.round(dailyRate * 0.8 * addedDays);` | Khi gia hạn từ `4` ngày trở lên (`addedDays > 3`), đoạn mã áp dụng mức giá `80%` cho **toàn bộ** số ngày thêm thay vì tính `100%` cho 3 ngày đầu và `80%` từ ngày thứ 4 trở đi. Ví dụ: gia hạn đơn `#1` (thiết bị `#1 Canon EOS R6`, `dailyRate = 300.000`, `endDate = 2026-12-23`) thêm `5` ngày lên `2026-12-28`, mã tính `Math.round(300.000 * 0.8 * 5) = 1.200.000` VND, bị thiếu `180.000` VND so với mức đúng là `3 × 300.000 + 2 × 240.000 = 1.380.000` VND. | Tách 2 phần: `int fullDays = Math.min(addedDays, FULL_PRICE_ADDED_DAYS); int discountDays = Math.max(0, addedDays - FULL_PRICE_ADDED_DAYS); int fee = fullDays * dailyRate + (int) Math.round(discountDays * dailyRate * 0.8);` |
 
 ---
 
@@ -206,5 +206,44 @@ rentalFee=600000 (giữ nguyên, không hoàn tiền ngày chưa dùng), lateFee
 Dán kết quả `git log --oneline`, `git diff --stat <commit đầu> HEAD`, `git status` và `npm run build` (trong `frontend/`). Ghi 1–2 câu nhận xét: có tệp nào bị sửa ngoài phạm vi không.
 
 ```text
-(Dán kết quả tại đây)
+=== git log --oneline ===
+5faef92 Hoàn thành mục 4.3: trả máy, quyết toán tiền cọc và báo cáo trả máy
+7258cf1 Hoàn thành mục 4.2: gia hạn đơn thuê tính phí và lưu lịch sử MySQL
+16450ef Hoàn thành mục 4.1: sửa lọc ngày, thêm lọc loại thiết bị và nhận máy
+57b038f docs: add project conventions, spec, and plan
+ff54b4d starter-kit nguyên bản chưa chỉnh sửa
+
+=== git diff --stat ff54b4d HEAD ===
+ AGENTS.md                                          |  51 +++++
+ docs/PLAN.md                                       |  70 ++++++
+ docs/SPEC.md                                       | 172 ++++++++++++++
+ .../com/lenshub/controller/RentalController.java   |  30 ++-
+ .../com/lenshub/controller/ReportController.java   |  25 ++
+ .../java/com/lenshub/dto/ExtendRentalRequest.java  |  13 ++
+ .../java/com/lenshub/model/RentalExtension.java    |  86 +++++++
+ .../repository/RentalExtensionRepository.java      |   9 +
+ .../java/com/lenshub/service/RentalService.java    | 204 ++++++++++++++++-
+ lenshub-rental/frontend/src/App.jsx                | 251 ++++++++++++++++++++-
+ lenshub-rental/frontend/src/api/rentalsApi.js      |  42 +++-
+ lenshub-rental/frontend/src/styles.css             |   2 +
+ submission.md                                      | 144 +++++++++++-
+ 13 files changed, 1080 insertions(+), 19 deletions(-)
+
+=== git status ===
+On branch main
+Your branch is ahead of 'origin/main' by 4 commits.
+nothing to commit, working tree clean
+
+=== npm run build (trong lenshub-rental/frontend/) ===
+> lenshub-frontend@1.0.0 build
+> vite build
+vite v5.4.21 building for production...
+✓ 32 modules transformed.
+dist/index.html                   0.42 kB │ gzip:  0.29 kB
+dist/assets/index-DiwLb-J5.css    1.08 kB │ gzip:  0.52 kB
+dist/assets/index-C0efqc4G.js   152.87 kB │ gzip: 48.85 kB
+✓ built in 370ms
+
+Nhận xét phạm vi sửa:
+Không có tệp nào bị sửa ngoài phạm vi. Chỉ bổ sung tài liệu quy trình (AGENTS.md, docs/SPEC.md, docs/PLAN.md), cập nhật các controller/service/model/DTO/repository liên quan ở Backend, giao diện ở Frontend và phiếu nộp bài submission.md; giữ nguyên hoàn toàn sample-agent.diff, database/init.sql, .env.example, và không đưa .env, backend/build/, backend/.gradle/ hay frontend/node_modules/ vào Git.
 ```
