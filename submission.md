@@ -27,11 +27,45 @@ Ghi đường dẫn các tệp quy ước dự án, đặc tả và kế hoạch
 Ghi đầu vào và kết quả chạy thật: ca thành công và ca lỗi (VD: lọc ngày `2026-12-22`, ngày sai, loại sai, nhận máy chưa tới ngày, nhận máy đơn không tồn tại).
 
 ```shell
-(Lệnh hoặc thao tác đã chạy)
+# Nạp lại dữ liệu mẫu trước khi chạy Backend
+Get-Content database/init.sql | mysql -u root -p
+.\gradlew.bat bootRun
+
+# Các lệnh kiểm chứng API (PowerShell)
+curl.exe -s -w "`nHTTP:%{http_code}`n" "http://localhost:8080/api/rentals?date=2026-12-22"
+curl.exe -s -w "`nHTTP:%{http_code}`n" "http://localhost:8080/api/rentals?date=2026-13-01"
+curl.exe -s -w "`nHTTP:%{http_code}`n" "http://localhost:8080/api/rentals?status=PICKED_UP&category=LENS&date=2026-12-22"
+curl.exe -s -w "`nHTTP:%{http_code}`n" "http://localhost:8080/api/rentals?category=TRIPOD"
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/1/pickup"
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/2/pickup"
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/3/pickup"
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/999/pickup"
 ```
 
 ```text
-(Kết quả)
+1) Lọc ngày 2026-12-22 -> HTTP:200
+Trả về 4 đơn: #1 (2026-12-21 -> 2026-12-23), #3 (2026-12-19 -> 2026-12-22), #6 (2026-12-20 -> 2026-12-22), #7 (2026-12-18 -> 2026-12-23). Bao gồm đủ đơn #3 và #6 kết thúc đúng ngày 2026-12-22.
+
+2) Lọc ngày sai 2026-13-01 -> HTTP:400
+{"error":"date is not a valid calendar date"}
+
+3) Lọc kết hợp status=PICKED_UP&category=LENS&date=2026-12-22 -> HTTP:200
+Trả về 2 đơn: #6 (Sony FE 85mm, LENS, PICKED_UP) và #7 (Sigma 35mm Art, LENS, PICKED_UP).
+
+4) Lọc loại sai category=TRIPOD -> HTTP:400
+{"error":"Invalid category filter"}
+
+5) Nhận máy thành công đơn #1 (RESERVED, 2026-12-21 -> 2026-12-23, TODAY=2026-12-21) -> HTTP:200
+{"rental":{"id":1,"device":{"id":1,"name":"Canon EOS R6",...},"status":"PICKED_UP",...}}
+
+6) Nhận máy đơn #2 chưa tới kỳ thuê (RESERVED, 2026-12-24 -> 2026-12-26) -> HTTP:409
+{"error":"Pick-up is only allowed during the rental period"}
+
+7) Nhận máy đơn #3 sai trạng thái (đã PICKED_UP) -> HTTP:409
+{"error":"Only RESERVED rentals can be picked up"}
+
+8) Nhận máy đơn #999 không tồn tại -> HTTP:404
+{"error":"Rental not found"}
 ```
 
 ---
