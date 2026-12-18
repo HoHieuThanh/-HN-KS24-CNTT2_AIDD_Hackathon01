@@ -132,11 +132,61 @@ fee=240000, extensionCount=1, extensionFee=240000.
 Ghi các ca: trả trễ 1–2 ngày, trả trễ từ 3 ngày, phí trễ chạm trần cọc, có phí hư hỏng, phí hư hỏng sai, trả đơn chưa nhận máy, trả sớm (theo quyết định của bạn), báo cáo một khoảng ngày, báo cáo sai tham số.
 
 ```shell
-(Lệnh hoặc thao tác đã chạy)
+# Nạp lại dữ liệu mẫu, khởi động Backend
+Get-Content database/init.sql | mysql -u root -p
+.\gradlew.bat bootRun
+
+# Các lệnh kiểm chứng API (PowerShell)
+curl.exe -s -w "`nHTTP:%{http_code}`n" "http://localhost:8080/api/reports/returns?from=2026-12-01&to=2026-12-21"
+curl.exe -s -w "`nHTTP:%{http_code}`n" "http://localhost:8080/api/reports/returns?from=2026-11-01&to=2026-11-30"
+curl.exe -s -w "`nHTTP:%{http_code}`n" "http://localhost:8080/api/reports/returns?from=2026-12-01"
+curl.exe -s -w "`nHTTP:%{http_code}`n" "http://localhost:8080/api/reports/returns?from=2026-13-01&to=2026-12-21"
+curl.exe -s -w "`nHTTP:%{http_code}`n" "http://localhost:8080/api/reports/returns?from=2026-12-22&to=2026-12-21"
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/10/return" -H "Content-Type: application/json" -d '{}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/11/return" -H "Content-Type: application/json" -d '{\"damageFee\":0}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/3/return" -H "Content-Type: application/json" -d '{\"damageFee\":950000}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/7/return"
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/6/return" -H "Content-Type: application/json" -d '{\"damageFee\":-100}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/6/return" -H "Content-Type: application/json" -d '{\"damageFee\":\"abc\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/6/return" -H "Content-Type: application/json" -d '{\"damageFee\":12.5}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/1/return" -H "Content-Type: application/json" -d '{}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/999/return" -H "Content-Type: application/json" -d '{}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/10/pickup"
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/rentals/10/extend" -H "Content-Type: application/json" -d '{\"newEndDate\":\"2026-12-25\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" "http://localhost:8080/api/reports/returns?from=2026-12-01&to=2026-12-21"
 ```
 
 ```text
-(Kết quả)
+1) Báo cáo trả máy khoảng 2026-12-01..2026-12-21 (trên init.sql gốc) -> HTTP:200
+{"returnedCount":5,"to":"2026-12-21","from":"2026-12-01","lateCount":3,"lateRate":60,"revenue":4280000}
+(Khoảng 2026-11-01..2026-11-30 không có đơn -> returnedCount=0, lateCount=0, lateRate=0, revenue=0).
+
+2) Báo cáo sai tham số -> đều trả HTTP:400
+- Thiếu to: {"error":"to must be a valid YYYY-MM-DD date"}
+- Ngày sai 2026-13-01: {"error":"from is not a valid calendar date"}
+- from > to: {"error":"from must not be after to"}
+
+3) Trả trễ 1–2 ngày: đơn #10 (endDate=2026-12-19, trả 2026-12-21 trễ 2 ngày, giá 300.000/ngày, cọc 1.000.000, damageFee=0) -> HTTP:200
+lateFee=300000, damageFee=0, refundAmount=700000, extraCharge=0, status="RETURNED", returnedDate="2026-12-21".
+
+4) Trả trễ >= 3 ngày & chạm trần tiền cọc: đơn #11 (endDate=2026-12-16, trễ 5 ngày, giá 350.000/ngày, cọc 1.200.000; phí thô = 2*175.000 + 3*350.000 = 1.400.000 > 1.200.000) -> HTTP:200
+lateFee=1200000 (chạm trần cọc), damageFee=0, refundAmount=0, extraCharge=0, status="RETURNED", returnedDate="2026-12-21".
+
+5) Có phí hư hỏng vượt cọc: đơn #3 (cọc 800.000, damageFee=950000, lateFee=0) -> HTTP:200
+lateFee=0, damageFee=950000, refundAmount=0, extraCharge=150000, status="RETURNED".
+
+6) Trả sớm (theo quyết định trong docs/SPEC.md Mục 2.3.B): đơn #7 (endDate=2026-12-23 > TODAY=2026-12-21, không truyền damageFee) -> HTTP:200
+rentalFee=600000 (giữ nguyên, không hoàn tiền ngày chưa dùng), lateFee=0, damageFee=0, refundAmount=400000, extraCharge=0, status="RETURNED", returnedDate="2026-12-21".
+
+7) Phí hư hỏng sai (-100, "abc", 12.5) trên đơn #6 -> đều trả HTTP:400
+{"error":"damageFee must be a non-negative integer"}
+
+8) Trả đơn chưa nhận máy (#1 RESERVED) -> HTTP:409 {"error":"Only PICKED_UP rentals can be returned"}
+9) Trả đơn không tồn tại (#999) -> HTTP:404 {"error":"Rental not found"}
+10) Sau khi RETURNED (#10), gọi pickup hoặc extend -> đều trả HTTP:409.
+
+11) Báo cáo lại khoảng 2026-12-01..2026-12-21 sau khi trả thêm 4 đơn (#10, #11, #3, #7) -> HTTP:200
+{"returnedCount":9,"to":"2026-12-21","from":"2026-12-01","lateCount":5,"lateRate":56,"revenue":11280000}
 ```
 
 ---

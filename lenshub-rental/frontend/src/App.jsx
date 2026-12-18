@@ -1,5 +1,15 @@
 import { useEffect, useState } from "react";
-import { createRental, extendRental, fetchDevices, fetchHealth, fetchRentalDetail, fetchRentals, pickUpRental } from "./api/rentalsApi";
+import {
+  createRental,
+  extendRental,
+  fetchDevices,
+  fetchHealth,
+  fetchRentalDetail,
+  fetchRentals,
+  fetchReturnReport,
+  pickUpRental,
+  returnRental,
+} from "./api/rentalsApi";
 
 const INITIAL_FORM = {
   deviceId: "1",
@@ -27,6 +37,10 @@ export default function App() {
   const [extendTarget, setExtendTarget] = useState(null);
   const [newEndDate, setNewEndDate] = useState("");
   const [historyData, setHistoryData] = useState(null);
+  const [returnTarget, setReturnTarget] = useState(null);
+  const [damageFeeInput, setDamageFeeInput] = useState("0");
+  const [reportRange, setReportRange] = useState({ from: "2026-12-01", to: "2026-12-21" });
+  const [reportData, setReportData] = useState(null);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -104,6 +118,42 @@ export default function App() {
     }
   }
 
+  function openReturnForm(rental) {
+    setReturnTarget(rental);
+    setDamageFeeInput("0");
+  }
+
+  async function handleReturnSubmit(event) {
+    event.preventDefault();
+    if (!returnTarget) return;
+    try {
+      const trimmed = damageFeeInput.trim();
+      const payload = trimmed === ""
+        ? {}
+        : { damageFee: /^-?\d+$/.test(trimmed) ? Number(trimmed) : trimmed };
+      const data = await returnRental(returnTarget.id, payload);
+      const r = data.rental;
+      setBanner({
+        type: "ok",
+        text: `Đã trả đơn #${r.id} · Phí trễ: ${money(r.lateFee)} · Phí hư hỏng: ${money(r.damageFee)} · Hoàn cọc: ${money(r.refundAmount)} · Thu thêm: ${money(r.extraCharge)}`,
+      });
+      setReturnTarget(null);
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleLoadReport(event) {
+    event.preventDefault();
+    try {
+      const data = await fetchReturnReport(reportRange.from, reportRange.to);
+      setReportData(data);
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
   return (
     <div>
       <h1>LensHub</h1>
@@ -157,7 +207,7 @@ export default function App() {
         <table>
           <thead>
             <tr>
-              <th>ID</th><th>Thiết bị</th><th>Khách</th><th>Thời gian</th><th>Tiền thuê</th><th>Cọc</th><th>Gia hạn</th><th>Trạng thái</th><th>Thao tác</th>
+              <th>ID</th><th>Thiết bị</th><th>Khách</th><th>Thời gian</th><th>Tiền thuê</th><th>Cọc</th><th>Gia hạn</th><th>Trạng thái</th><th>Quyết toán</th><th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -171,10 +221,24 @@ export default function App() {
                 <td>{money(rental.deposit)}</td>
                 <td>{rental.extensionCount}/2 ({money(rental.extensionFee)})</td>
                 <td>{STATUS_LABELS[rental.status] || rental.status}</td>
+                <td>
+                  {rental.status === "RETURNED" ? (
+                    <div className="settlement-info">
+                      <div>Trả: {rental.returnedDate}</div>
+                      <div>Trễ: {money(rental.lateFee)} · Hư hỏng: {money(rental.damageFee)}</div>
+                      <div>Hoàn cọc: {money(rental.refundAmount)} · Thu thêm: {money(rental.extraCharge)}</div>
+                    </div>
+                  ) : "-"}
+                </td>
                 <td className="actions-cell">
                   {rental.status === "RESERVED" && (
                     <button type="button" onClick={() => handlePickUp(rental.id)}>
                       Nhận máy
+                    </button>
+                  )}
+                  {rental.status === "PICKED_UP" && (
+                    <button type="button" onClick={() => openReturnForm(rental)}>
+                      Trả máy
                     </button>
                   )}
                   {(rental.status === "RESERVED" || rental.status === "PICKED_UP") && (
@@ -191,6 +255,28 @@ export default function App() {
           </tbody>
         </table>
       </div>
+
+      {returnTarget && (
+        <div className="card">
+          <h3>Trả máy đơn #{returnTarget.id} ({returnTarget.device?.name})</h3>
+          <p className="meta">
+            Kỳ thuê: {returnTarget.startDate} → {returnTarget.endDate} · Tiền cọc: {money(returnTarget.deposit)} · Giá ngày: {money(returnTarget.device?.dailyRate)}
+          </p>
+          <form className="filter-row" onSubmit={handleReturnSubmit}>
+            <label>
+              Phí hư hỏng (VND){" "}
+              <input
+                type="text"
+                value={damageFeeInput}
+                onChange={(e) => setDamageFeeInput(e.target.value)}
+                placeholder="0"
+              />
+            </label>
+            <button type="submit">Xác nhận trả máy</button>
+            <button type="button" className="secondary" onClick={() => setReturnTarget(null)}>Đóng</button>
+          </form>
+        </div>
+      )}
 
       {extendTarget && (
         <div className="card">
@@ -242,6 +328,47 @@ export default function App() {
           )}
         </div>
       )}
+
+      <div className="card">
+        <h3>Báo cáo trả máy</h3>
+        <form className="filter-row" onSubmit={handleLoadReport}>
+          <label>
+            Từ ngày{" "}
+            <input
+              type="date"
+              value={reportRange.from}
+              onChange={(e) => setReportRange({ ...reportRange, from: e.target.value })}
+            />
+          </label>
+          <label>
+            Đến ngày{" "}
+            <input
+              type="date"
+              value={reportRange.to}
+              onChange={(e) => setReportRange({ ...reportRange, to: e.target.value })}
+            />
+          </label>
+          <button type="submit">Xem báo cáo</button>
+        </form>
+        {reportData && (
+          <table>
+            <thead>
+              <tr>
+                <th>Khoảng ngày</th><th>Số đơn đã trả</th><th>Số đơn trả trễ</th><th>Tỷ lệ trả trễ</th><th>Doanh thu</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>{reportData.from} → {reportData.to}</td>
+                <td>{reportData.returnedCount}</td>
+                <td>{reportData.lateCount}</td>
+                <td>{reportData.lateRate}%</td>
+                <td>{money(reportData.revenue)}</td>
+              </tr>
+            </tbody>
+          </table>
+        )}
+      </div>
     </div>
   );
 }
