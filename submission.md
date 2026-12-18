@@ -14,7 +14,10 @@
 Ghi đường dẫn các tệp quy ước dự án, đặc tả và kế hoạch trong repository (giảng viên chấm trực tiếp trên các tệp này). Ghi rõ tệp và mục chứa quyết định của bạn về trường hợp trả máy sớm (mục 4.3):
 
 ```text
-(Ghi tại đây)
+- Quy ước dự án cho agent: AGENTS.md
+- Tài liệu đặc tả (bao gồm trường hợp biên và phạm vi không làm): docs/SPEC.md
+- Kế hoạch triển khai theo từng bước và cách kiểm: docs/PLAN.md
+- Quyết định về trường hợp trả máy sớm (mục 4.3): docs/SPEC.md — Mục 2.3.B (Quy tắc tự quyết định: Khách trả máy trước ngày kết thúc).
 ```
 
 ---
